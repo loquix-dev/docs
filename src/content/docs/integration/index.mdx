@@ -9,7 +9,7 @@ Loquix components render a conversation. They do not decide what an assistant sa
 
 An **agent provider** is a small object that talks to your backend and returns a streaming response. You write it, because only you know your API shape, your auth, and your request format.
 
-The **agent controller** is a Lit reactive controller that owns conversation state: the message history, the current state (`idle`, `sending`, `streaming`, `paused`, `complete`, `error`), and the send lifecycle. It calls your provider and turns its stream into updates your component can render.
+The **agent controller** owns conversation state: the message history, the current state (`idle`, `sending`, `streaming`, `paused`, `complete`, `error`), and the send lifecycle. It calls your provider and turns its stream into updates your component can render.
 
 **Components** — the message list, the composer, and the rest of the catalog — read and display that state. They dispatch events such as `loquix-submit`; they do not fetch, stream, or hold conversation history themselves.
 
