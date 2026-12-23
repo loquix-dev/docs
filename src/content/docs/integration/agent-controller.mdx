@@ -1,18 +1,18 @@
 ---
 title: Agent controller
-description: The Lit reactive controller that owns conversation state and drives an agent provider.
+description: The controller that owns conversation state and drives an agent provider.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
 The **agent controller** is the piece between your [agent provider](/docs/integration/agent-provider/) and Loquix components. It holds the conversation history, tracks the send lifecycle as a small state machine, and calls your provider — components never call a provider directly. See the [integration overview](/docs/integration/) for how the three pieces relate.
 
-You do not write this piece. You construct it with a provider and, optionally, some configuration, and then call its methods from your host component.
+You do not write this piece. You construct it with a provider and, optionally, some configuration, then call its methods and read its state. It works on its own, in any framework, or inside a Lit component; see [Listening for changes](#listening-for-changes).
 
 ```ts
 import { AgentController } from '@loquix/core/controllers/agent.controller';
 
-const agent = new AgentController(this, provider, {
+const agent = new AgentController(provider, {
   model: 'claude-sonnet-4-20250514',
 });
 ```
@@ -58,7 +58,7 @@ Calling `send()` again while the controller is `sending`, `streaming`, or `pause
 
 ## Options
 
-The third constructor argument configures the controller. Everything is optional.
+The last constructor argument configures the controller. Everything is optional.
 
 | Option | Type | Default |
 | --- | --- | --- |
@@ -70,6 +70,17 @@ The third constructor argument configures the controller. Everything is optional
 | `maxMessageLength` | `number` | `100_000` |
 | `maxMessages` | `number` | `200` |
 
+The same object takes callbacks, all optional:
+
+| Callback | Signature | Fires when |
+| --- | --- | --- |
+| `onStateChange` | `(state: AgentState) => void` | `state` changes. |
+| `onMessagesChange` | `(messages: readonly AgentMessage[]) => void` | `messages` changes. |
+| `onResponseStart` | `(messageId: string) => void` | The provider hands back a stream. |
+| `onResponseChunk` | `(chunk: string, accumulated: string) => void` | A chunk of the response is applied. |
+| `onResponseComplete` | `(message: AgentMessage) => void` | The response finishes and is appended to `messages`. |
+| `onError` | `(error: Error) => void` | The controller moves to `error`. |
+
 `model`, `params`, and `systemPrompt` are passed straight through to the provider's `send()` as part of `AgentSendOptions` on every call; see the [agent provider page](/docs/integration/agent-provider/) for how a provider is expected to use them.
 
 `maxMessageLength` rejects an individual message whose content is too long; `maxMessages` rejects a `send()` that would push the conversation over the cap, counting both the new user message and the assistant response it will produce. Both reject the promise `send()` returns, before any request is made. `send()` is `async`, so the error never arrives as a synchronous exception — `await` the call, or attach a `.catch()`, to see it.
@@ -78,7 +89,7 @@ These two guards, and the concurrent-send guard above, are the only things that 
 
 ### `sendTimeout`
 
-`sendTimeout` bounds only the wait for `provider.send()` to resolve with a stream — not the response that follows. On every `send()`, the controller composes its own abort signal with a dedicated timeout signal and passes the combined signal to `provider.send()` as `options.signal`, the same as before. The difference is what happens once `provider.send()` resolves: the controller clears that timer itself, right there, before doing anything else. From that point on the composed signal can still fire from a deliberate abort — `abort()`, `reset()`, `setProvider()`, `hostDisconnected()` — but `sendTimeout` itself has no further effect, even for a provider that forwards the signal straight to `fetch` for the whole request, as the [example provider](/docs/integration/agent-provider/) does.
+`sendTimeout` bounds only the wait for `provider.send()` to resolve with a stream — not the response that follows. On every `send()`, the controller composes its own abort signal with a dedicated timeout signal and passes the combined signal to `provider.send()` as `options.signal`, the same as before. The difference is what happens once `provider.send()` resolves: the controller clears that timer itself, right there, before doing anything else. From that point on the composed signal can still fire from a deliberate abort — `abort()`, `reset()`, `setProvider()`, `dispose()`, `hostDisconnected()` — but `sendTimeout` itself has no further effect, even for a provider that forwards the signal straight to `fetch` for the whole request, as the [example provider](/docs/integration/agent-provider/) does.
 
 Measured: with `sendTimeout: 500`, a stream that starts inside that window and then keeps emitting chunks for 1.2 seconds completes in full — the assistant message is appended and no error fires. A `provider.send()` that never resolves at all is a different story: that wait is still bounded at the configured value, exactly as before, since there is no stream yet to leave alone.
 
@@ -115,14 +126,62 @@ This is a different rule from the [upload controller](/docs/integration/uploads/
 
 A response that gets interrupted is not handled the same way by every path that can cause it — `messages` never gets an entry for a response that did not finish, in any of these cases, but `currentResponseText` behaves differently in each:
 
-- **`streamIdleTimeout` tripping, or another stream failure that lands *after* the response has started streaming,** moves the controller to `error` and fires `onError`. `currentResponseText` keeps whatever text had accumulated up to that point. Persisting it, if you want to, is the host's job — do it from the `onError` callback. `sendTimeout` cannot land here anymore — see above.
-- **`abort()` and `hostDisconnected()`** stop the stream and return to `idle` instead — `onError` does not fire for either. `currentResponseText` still keeps the accumulated text, so a host that cares about this case has to check for it right after calling `abort()` itself (or after tearing down the host), not from a callback.
+- **`streamIdleTimeout` tripping, or another stream failure that lands *after* the response has started streaming,** moves the controller to `error` and fires `onError`. `currentResponseText` keeps whatever text had accumulated up to that point. Persisting it, if you want to, is your code's job — do it from the `onError` callback. `sendTimeout` cannot land here anymore — see above.
+- **`abort()`, `dispose()` and `hostDisconnected()`** stop the stream and return to `idle` instead — `onError` does not fire for any of them. `currentResponseText` still keeps the accumulated text, so a host that cares about this case has to check for it right after calling `abort()` or `dispose()` itself (or after removing a Lit host element), not from a callback.
 - **`reset()`** goes further: it clears `currentResponseText` along with everything else, so there is nothing left to read once it returns.
 - **A call to the provider's `send()` that rejects before any response starts streaming** also lands in `error`, but `currentResponseText` is untouched by it. This covers two different failures the same way: an immediate network error the provider throws right away, and a `sendTimeout` that fires while the provider's own promise is still pending — before it ever hands back a stream to interrupt. Either way, `currentResponseText` still holds whatever response completed *last*, not anything from the new failed attempt. Reading it as "the answer that just failed" only makes sense for the mid-stream case above; here, persisting it would just re-save the previous response. (This is distinct from the guard-clause rejections on `send()` covered above, which reject before the provider is ever called and never touch `state` at all.)
 
-## The host argument
+## Listening for changes
 
-The constructor's first argument is a Lit [`ReactiveControllerHost`](https://lit.dev/docs/composition/controllers/). Inside a `LitElement`, that host is the element itself:
+<Aside type="note">
+Constructing a controller without a host requires `@loquix/core` 0.7.0 or later. Code that passes a stub host object keeps working: anything with an `addController` method is treated as a host.
+</Aside>
+
+`subscribe(listener)` registers a function that runs after every change: each state transition, each change to `messages`, and each streamed chunk. It returns a function that removes the listener.
+
+```ts
+const agent = new AgentController(provider);
+
+const unsubscribe = agent.subscribe(() => {
+  render(agent.state, agent.messages, agent.currentResponseText);
+});
+
+await agent.send('Hello');
+```
+
+- The listener receives no arguments. Read the getters inside it.
+- It does not run when you subscribe. Read the initial state yourself.
+- A listener that throws does not stop the others. Its error is rethrown asynchronously, so it appears in the console.
+- `subscribe` is bound to the controller, so you can pass `agent.subscribe` around as a plain function.
+
+`send()` resolves once the provider hands back a stream, not when the response finishes. To act on a finished response, wait for `state` to become `complete` or use the `onResponseComplete` option.
+
+`dispose()` aborts any send in progress and removes every listener. Call it when the UI that owns the controller goes away. The controller stays usable afterwards: subscribe again and it works as before. React's StrictMode relies on this, since in development it mounts, cleans up and mounts every component a second time.
+
+### React
+
+`messages` is a new array after every change and the same array between changes, so it works directly as a `useSyncExternalStore` snapshot. So do `state` and `currentResponseText`, which are strings.
+
+```tsx
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import type { AgentProvider } from '@loquix/core';
+import { AgentController } from '@loquix/core/controllers/agent.controller';
+
+export function useAgent(provider: AgentProvider) {
+  const [agent] = useState(() => new AgentController(provider));
+  useEffect(() => () => agent.dispose(), [agent]);
+
+  const state = useSyncExternalStore(agent.subscribe, () => agent.state);
+  const messages = useSyncExternalStore(agent.subscribe, () => agent.messages);
+  const responseText = useSyncExternalStore(agent.subscribe, () => agent.currentResponseText);
+
+  return { agent, state, messages, responseText };
+}
+```
+
+### Lit
+
+Inside a `LitElement`, pass the element as the first argument. The element then re-renders on every change, and you do not need `subscribe()`:
 
 ```ts
 class MyChat extends LitElement {
@@ -130,28 +189,13 @@ class MyChat extends LitElement {
 }
 ```
 
-As a `ReactiveController`, `AgentController` implements `hostConnected()` and `hostDisconnected()` — the same shape as [`UploadController`](/docs/integration/uploads/). `hostConnected()` is a no-op. `hostDisconnected()` calls `abort()`. That means removing the host element from the DOM aborts an in-flight send or stream, not just an explicit call to `abort()`. The same internal abort also fires from `reset()` (which calls `abort()` itself) and from `setProvider()` when the controller is not `idle` or `complete`. All four routes end up calling the same `AbortController`, so a provider that forwards `options.signal` to `fetch` is defended against every one of them, not only a deliberate stop button.
+With a host, `AgentController` implements `hostConnected()` and `hostDisconnected()`, the same shape as [`UploadController`](/docs/integration/uploads/). `hostConnected()` is a no-op. `hostDisconnected()` calls `abort()`, so removing the element from the DOM aborts a send or stream in progress. `reset()`, `dispose()` and `setProvider()` (when the controller is not `idle` or `complete`) go through the same abort. Every one of these routes ends at the same `AbortController`, so a provider that forwards `options.signal` to `fetch` cancels the request on all of them, not only on a stop button.
 
-<Aside type="caution">
-Outside a Lit component — for example, wiring the controller into a plain-HTML page with no host element — you must supply a minimal object implementing the same interface. `AgentController` only ever calls `addController` and `requestUpdate` on it. `removeController` is never called — nothing in this package tears a controller back off its host — but the `ReactiveControllerHost` type still requires the method to exist, so the stub needs one anyway, even though it goes unused. Likewise, `AgentController` never awaits `updateComplete`, but the type requires the property, so it needs a value:
-
-```js
-const host = {
-  addController() {},
-  removeController() {},
-  requestUpdate() {},
-  updateComplete: Promise.resolve(true),
-};
-
-const agent = new AgentController(host, provider);
-```
-
-This object does nothing beyond satisfying the interface — no reactive update is scheduled by `requestUpdate()`. If nothing you write reads `agent.state`, `agent.messages`, or the other getters after a `requestUpdate()` call, you will not see new data. Call the controller's getters yourself, or attach `onStateChange` / `onMessagesChange` / `onResponseChunk` callbacks in the options argument to know when to re-read them.
-</Aside>
+`dispose()` on a hosted controller also detaches it from the element. Treat that as final and do not reuse the controller: it stops following the element's lifecycle.
 
 ## Wiring it to chat components
 
-Nothing connects `AgentController` to Loquix components automatically — a host renders the controller's state into them and turns their events back into controller calls, the same division of labor [`UploadController` has with `<loquix-attachment-panel>`](/docs/integration/uploads/#wiring-it-to-attachment-panel):
+Nothing connects `AgentController` to Loquix components automatically — your code renders the controller's state into them and turns their events back into controller calls, the same division of labor [`UploadController` has with `<loquix-attachment-panel>`](/docs/integration/uploads/#wiring-it-to-attachment-panel):
 
 ```ts
 import { LitElement, html } from 'lit';
@@ -208,6 +252,8 @@ class MyChat extends LitElement {
   }
 }
 ```
+
+The example uses Lit. Without Lit, the mapping is the same: render from the getters in your `subscribe()` listener, or from the values the React hook above returns.
 
 A few things worth pointing out, since none of them are obvious from either component's own reference page:
 

@@ -66,17 +66,33 @@ interface UploadResult {
 ```ts
 import { UploadController } from '@loquix/core/controllers/upload.controller';
 
+const uploads = new UploadController(new MyUploadProvider(), {
+  concurrency: 3,
+  onUploadComplete: (attachment, result) => { /* ... */ },
+});
+
+const unsubscribe = uploads.subscribe(() => {
+  render(uploads.state);
+});
+```
+
+`subscribe()` and `dispose()` work as on [`AgentController`](/docs/integration/agent-controller/#listening-for-changes), and also need `@loquix/core` 0.7.0 or later. The listener runs when `state` changes and when an upload starts, reports progress, completes or fails. It receives no arguments and does not run when you subscribe. `dispose()` aborts every upload in flight, as `abortAll()` does, and removes every listener. Without a host, the controller stays usable after `dispose()`.
+
+<Aside type="caution">
+`results` is one `Map` that the controller changes in place, so it is the same object before and after an upload completes. Do not use it as a `useSyncExternalStore` snapshot: React would never see it change. Read `state` there instead. Take per-file results from `onUploadComplete`, or the completed attachment's `url` from `onAttachmentUpdate`.
+
+`activeCount` and `queuedCount` can also change without a notification: a file that joins the queue while every slot is busy, or a failed attempt waiting for its retry, does not call the listener. Read them when you need them rather than as a snapshot.
+</Aside>
+
+Inside a `LitElement`, pass the element as the first argument, the same as with [`AgentController`](/docs/integration/agent-controller/#lit). The element then re-renders on every change:
+
+```ts
 class MyHost extends LitElement {
-  private _upload = new UploadController(this, new MyUploadProvider(), {
-    concurrency: 3,
-    onUploadComplete: (attachment, result) => { /* ... */ },
-  });
+  private _upload = new UploadController(this, new MyUploadProvider());
 }
 ```
 
-The constructor's first argument is a Lit `ReactiveControllerHost` — inside a `LitElement`, that is the element itself, the same as [`AgentController`](/docs/integration/agent-controller/).
-
-As a `ReactiveController`, it implements `hostConnected()` and `hostDisconnected()` — the same shape as [`AgentController`](/docs/integration/agent-controller/): `hostConnected()` is a no-op — nothing starts until you call `add()` — and `hostDisconnected()` calls `abortAll()`, so removing the host element from the DOM cancels every upload still in flight.
+With a host, the controller implements `hostConnected()` and `hostDisconnected()`. `hostConnected()` is a no-op: nothing starts until you call `add()`. `hostDisconnected()` calls `abortAll()`, so removing the element from the DOM cancels every upload in flight.
 
 ## States
 
@@ -117,7 +133,7 @@ Unlike the chat controller, there is no `paused` state — uploads either run or
 
 ## Options
 
-The third constructor argument is optional, and so is everything on it:
+The last constructor argument is optional, and so is everything on it:
 
 | Option | Type | Default |
 | --- | --- | --- |
@@ -154,7 +170,7 @@ This check happens inside the same internal flow as any other upload failure, so
 
 ## Wiring it to Attachment Panel
 
-`UploadController` never touches the array bound to `<loquix-attachment-panel>` — the same reassignment rule from [Attachment Panel](/docs/components/attachment-panel/) applies here. `onAttachmentUpdate` hands you a new attachment object; your host reassigns its own array so the panel re-renders:
+`UploadController` never touches the array bound to `<loquix-attachment-panel>` — the same reassignment rule from [Attachment Panel](/docs/components/attachment-panel/) applies here. `onAttachmentUpdate` hands you a new attachment object; your code reassigns its own array so the panel re-renders:
 
 ```js
 import { UploadController } from '@loquix/core/controllers/upload.controller';
@@ -187,6 +203,8 @@ class MyHost extends LitElement {
   }
 }
 ```
+
+The example uses Lit. Without Lit, keep the attachments array in your own state and replace it the same way from `onAttachmentUpdate`.
 
 Once `onUploadComplete` or `onAllComplete` reports a finished `UploadResult`, its `url` is what you put into an `AgentMessageAttachment` for [`AgentController.send()`](/docs/integration/agent-controller/) — nothing wires that hand-off automatically, since that is the point where the upload seam ends and the chat seam begins.
 
