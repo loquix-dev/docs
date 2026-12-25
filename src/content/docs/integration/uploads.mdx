@@ -76,12 +76,10 @@ const unsubscribe = uploads.subscribe(() => {
 });
 ```
 
-`subscribe()` and `dispose()` work as on [`AgentController`](/docs/integration/agent-controller/#listening-for-changes), and also need `@loquix/core` 0.7.0 or later. The listener runs when `state` changes and when an upload starts, reports progress, completes or fails. It receives no arguments and does not run when you subscribe. `dispose()` aborts every upload in flight, as `abortAll()` does, and removes every listener. Without a host, the controller stays usable after `dispose()`.
+`subscribe()` and `dispose()` work as on [`AgentController`](/docs/integration/agent-controller/#listening-for-changes), and also need `@loquix/core` 0.7.0 or later. The listener runs whenever `state`, `activeCount` or `queuedCount` changes, and when an upload reports progress, completes or fails. It receives no arguments and does not run when you subscribe. `dispose()` aborts every upload in flight, as `abortAll()` does, and removes every listener. Without a host, the controller stays usable after `dispose()`.
 
 <Aside type="caution">
-`results` is one `Map` that the controller changes in place, so it is the same object before and after an upload completes. Do not use it as a `useSyncExternalStore` snapshot: React would never see it change. Read `state` there instead. Take per-file results from `onUploadComplete`, or the completed attachment's `url` from `onAttachmentUpdate`.
-
-`activeCount` and `queuedCount` can also change without a notification: a file that joins the queue while every slot is busy, or a failed attempt waiting for its retry, does not call the listener. Read them when you need them rather than as a snapshot.
+`results` is one `Map` that the controller changes in place, so it is the same object before and after an upload completes. Do not use it as a `useSyncExternalStore` snapshot: React would never see it change. Read `state`, `activeCount` or `queuedCount` there instead. Take per-file results from `onUploadComplete`, or the completed attachment's `url` from `onAttachmentUpdate`.
 </Aside>
 
 Inside a `LitElement`, pass the element as the first argument, the same as with [`AgentController`](/docs/integration/agent-controller/#lit). The element then re-renders on every change:
@@ -113,7 +111,7 @@ Unlike the chat controller, there is no `paused` state — uploads either run or
 | --- | --- | --- |
 | `add` | `add(attachments: Attachment[]): void` | Validates each attachment synchronously via `provider.validate()` (if defined). An attachment with no `file`, or one that fails validation, is marked `status: 'error'` immediately and never queued; everything else is queued and starts uploading right away, up to `concurrency`. |
 | `retry` | `retry(attachmentId: string): void` | Re-queues a previously errored attachment. Throws — synchronously, not as a rejected promise, since `retry()` is not `async` — if the ID was never passed to `add()`. Otherwise a no-op unless the attachment is currently errored: active, queued, and completed attachments cannot be retried. An errored attachment with no `file` — including one that errored because it never had one — also stays put; there is nothing to upload. Otherwise re-runs `provider.validate()` if present; a renewed validation failure leaves the attachment errored without firing any callback. |
-| `cancel` | `cancel(attachmentId: string): void` | Removes the attachment from the queue if queued, clears its pending retry timer if any, and aborts it if active. Unlike `retry()`, an unknown or already-settled ID is a silent no-op — it never throws. |
+| `cancel` | `cancel(attachmentId: string): void` | Removes the attachment from the queue if queued, clears its pending retry timer if any, and aborts it if active. Unlike `retry()`, an unknown or already-settled ID is a silent no-op: it never throws and does not notify listeners. |
 | `abortAll` | `abortAll(): void` | Aborts every active upload, clears the queue, and clears pending retry timers. Does not clear completed results. |
 | `reset` | `reset(): void` | Calls `abortAll()`, then clears results, error tracking, and attachment history, and returns to `idle`. |
 | `setProvider` | `setProvider(provider: UploadProvider): void` | Swaps the provider used for subsequent uploads. If the controller is currently `uploading`, it logs a console warning and calls `abortAll()` first — in-flight uploads are aborted, not handed to the new provider. |
@@ -143,6 +141,8 @@ The last constructor argument is optional, and so is everything on it:
 | `uploadTimeout` | `number` (ms) | `300_000` (5 minutes) |
 
 These four are sanitized: a value that is not a finite number falls back to its default; a finite value is floored to an integer and then clamped up to the option's floor if it is below it. `concurrency` floors at `1`, `maxRetries` and `retryDelay` at `0`, and `uploadTimeout` at `1000`. So `uploadTimeout: 500` becomes `1000`, not the five-minute default, and `concurrency: 0` becomes `1`, not `3` — only a non-finite value (`NaN`, `undefined`, `Infinity`) falls back to the default. Passing `maxRetries: 0` is a valid way to disable retries entirely: `0` is not below the floor, it *is* the floor, so there is nothing for sanitization to correct.
+
+A failed attempt that waits for its retry gives up its concurrency slot, so the next queued file starts during `retryDelay`. When the timer fires, the retry goes to the front of the queue and starts as soon as a slot is free.
 
 ### `uploadTimeout` and abort
 
