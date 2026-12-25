@@ -48,7 +48,10 @@ for (const file of files) {
       const escaped = name.replace('/', '\\/');
       const attached = new RegExp(`${escaped}(?:@|["'\`:\\s]+v?)(\\d+\\.\\d+\\.\\d+)`, 'g');
       for (const match of line.matchAll(attached)) {
-        if (match[1] !== want) {
+        // "@loquix/core 0.7.0 or later" states the minimum for an API, not the
+        // release the site targets, so it may name an older version.
+        const floor = line.startsWith(' or later', match.index + match[0].length);
+        if (match[1] !== want && !floor) {
           problems.push({ file, line: index + 1, found: match[0], want: `${name} ${want}` });
         }
       }
