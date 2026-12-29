@@ -85,7 +85,8 @@ answer.addEventListener('loquix-regenerate', () => {
 | --- | --- | --- | --- | --- |
 | `content` | `content` | `string` | `''` | Plain-text answer body. Ignored when the default slot has content. |
 | `sources` | — | `Source[]` | `[]` | Cited sources shown as chips. Property-only. See [the source object](/docs/components/citation-popover/#the-source-object). |
-| `state` | `state` | `'complete' \| 'generating'` | `'complete'` | Lifecycle state. `generating` shows the in-progress indicator. |
+| `state` | `state` | `'complete' \| 'generating' \| 'error'` | `'complete'` | Lifecycle state. `generating` shows the in-progress indicator. `error` keeps the partial content, shows `error`, hides Copy and labels Regenerate "Try again". |
+| `error` | `error` | `string` | — | Error message shown in the `error` state. |
 | `heading` | `heading` | `string` | localized | Heading override. |
 | `model` | `model` | `string` | — | Model name shown in the footer. |
 | `generatedIn` | `generated-in` | `string` | — | Timing label, such as `1.8s`. |
@@ -117,6 +118,7 @@ answer.addEventListener('loquix-regenerate', () => {
 | `title` | Header title. |
 | `body` | Answer content area. |
 | `generating` | In-progress indicator. |
+| `error` | Error message, announced with `role="alert"`. |
 | `footer` | Footer row. |
 | `meta` | Generated-by metadata. |
 | `sources` | Cited source chips container. |

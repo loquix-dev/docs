@@ -15,7 +15,7 @@ const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf-8'));
 // declared here instead of being read from the dependency tree.
 const expected = {
   '@loquix/core': pkg.dependencies['@loquix/core'],
-  '@loquix/adapter-http': '0.1.0',
+  '@loquix/adapter-http': '0.2.0',
 };
 
 for (const [name, version] of Object.entries(expected)) {

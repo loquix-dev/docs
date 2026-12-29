@@ -15,27 +15,29 @@ The package has zero runtime dependencies and holds no credentials. The URL it P
 	<TabItem label="npm">
 
 	```sh
-	npm install @loquix/adapter-http@0.1.0
+	npm install @loquix/adapter-http@0.2.0
 	```
 
 	</TabItem>
 	<TabItem label="pnpm">
 
 	```sh
-	pnpm add @loquix/adapter-http@0.1.0
+	pnpm add @loquix/adapter-http@0.2.0
 	```
 
 	</TabItem>
 	<TabItem label="yarn">
 
 	```sh
-	yarn add @loquix/adapter-http@0.1.0
+	yarn add @loquix/adapter-http@0.2.0
 	```
 
 	</TabItem>
 </Tabs>
 
-`@loquix/core` (`>=0.5.0`) is a peer dependency, needed only for its types.
+`@loquix/core` (`>=0.8.0`) is a peer dependency, needed only for its types.
+
+The package also builds a search provider for the search components: see [`createHttpSearchProvider`](/docs/integration/search/#the-http-search-provider).
 
 ## A minimal example
 
@@ -108,7 +110,7 @@ If you supply your own `parse` and it throws, that exception is not caught, rega
 Three unrelated situations produce an `HttpAgentError`, an `Error` subclass carrying a `status: number`, a `code` naming which one it was, and, for one of those codes, the parsed error body. Two of them reject `send()`; the third, `transport_mismatch`, lets `send()` resolve and surfaces on the first read of the stream, so a `try`/`catch` around `send()` alone will not see it:
 
 ```ts
-type HttpAgentErrorCode = 'http' | 'no_body' | 'transport_mismatch';
+type HttpAgentErrorCode = 'http' | 'no_body' | 'transport_mismatch' | 'invalid_body';
 
 class HttpAgentError extends Error {
   readonly status: number;
@@ -122,6 +124,7 @@ class HttpAgentError extends Error {
 - **`'http'`** — a non-2xx response. `status` is the response's actual HTTP status. `body` is the parsed JSON error body, when there was one.
 - **`'no_body'`** — a 2xx response with no body to stream. `body` is not set.
 - **`'transport_mismatch'`** — the body never produced a single frame recognizable as the configured `transport`. See "A transport mismatch" below. `body` is not set.
+- **`'invalid_body'`** — raised only by the [search provider](/docs/integration/search/#errors), for a search response that is not a list of results. The agent provider never produces it.
 
 ### The `'http'` message and `body`
 

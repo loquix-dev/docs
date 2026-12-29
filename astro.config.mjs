@@ -52,7 +52,7 @@ export default defineConfig({
 						{ label: 'Overview', slug: 'index' },
 						{ label: 'Quick start', slug: 'quick-start', badge: { text: 'Start here', variant: 'success' } },
 						{ label: 'Installation', slug: 'installation' },
-						{ label: 'Component catalog', slug: 'components', badge: 'v0.7.1' },
+						{ label: 'Component catalog', slug: 'components', badge: 'v0.8.0' },
 					],
 				},
 				{
@@ -64,6 +64,7 @@ export default defineConfig({
 						{ label: 'File uploads', slug: 'integration/uploads' },
 						{ label: 'Keeping keys safe', slug: 'integration/keeping-keys-safe' },
 						{ label: 'HTTP adapter', slug: 'integration/http-adapter' },
+						{ label: 'Search', slug: 'integration/search' },
 					],
 				},
 				{
