@@ -99,7 +99,10 @@ Set as properties, exactly as on the panel.
 | `hideFooter` | `hide-footer` | `boolean` | `false` | Hides the built-in footer. |
 | `answerContent` | `answer-content` | `string` | `''` | Answer text. Ignored when the `answer` slot is used. |
 | `answerHeading` | `answer-heading` | `string` | localized | Answer heading override. |
-| `answerState` | `answer-state` | `'complete' \| 'generating'` | `'complete'` | Answer lifecycle state. |
+| `answerState` | `answer-state` | `'complete' \| 'generating' \| 'error'` | `'complete'` | Answer lifecycle state. |
+| `answerError` | `answer-error` | `string` | — | Error message for the `error` answer state. |
+| `showCopy` | `show-copy` | `boolean` | `true` | Whether the built-in answer shows its Copy action. |
+| `showRegenerate` | `show-regenerate` | `boolean` | `true` | Whether the built-in answer shows its Regenerate action. |
 | `model` | `model` | `string` | — | Model label in the answer footer. |
 | `generatedIn` | `generated-in` | `string` | — | Timing label in the answer footer. |
 | `activeSource` | `active-source` | `string` | `'all'` | Selected source filter. |

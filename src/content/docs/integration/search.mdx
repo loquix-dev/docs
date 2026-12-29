@@ -1,0 +1,285 @@
+---
+title: Search
+description: Connect the search components to a search backend, with an optional streamed AI answer.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+<Aside type="note">
+`SearchProvider`, `SearchController` and `createHttpSearchProvider` require `@loquix/core` 0.8.0 or later and `@loquix/adapter-http` 0.2.0 or later.
+</Aside>
+
+The search components, such as [`<loquix-search-dialog>`](/docs/components/search-dialog/) and [`<loquix-search-panel>`](/docs/components/search-panel/), render results and an AI answer. Fetching them takes two other pieces, the same split as for chat:
+
+- a **search provider** talks to your backend: `search()` returns results, and an optional `ask()` streams an AI answer with the sources it cites;
+- the **search controller** owns the query, the results and the answer. It debounces typing, cancels stale requests, and streams the answer.
+
+Your code passes the controller's state to the components and turns their events into controller calls. If your backend speaks plain HTTP, [`createHttpSearchProvider`](#the-http-search-provider) builds the provider for you.
+
+## The search provider
+
+```ts
+interface SearchProvider {
+  readonly name: string;
+  search(query: string, options: { signal: AbortSignal }): Promise<SearchResult[]>;
+  ask?(
+    query: string,
+    options: { signal: AbortSignal; results: SearchResult[] },
+  ): Promise<{ stream: ReadableStream<string>; sources?: Source[] | Promise<Source[]> }>;
+}
+```
+
+| Member | What it does |
+| --- | --- |
+| `search()` | Returns the results for a query, as [search result objects](/docs/components/search-result/#the-search-result-object). Throw on failure. |
+| `ask()` | Optional. Answers the query with AI. Resolve once the answer starts streaming, with the text as a stream of plain-text chunks. `sources` lists the [sources](/docs/components/citation-popover/#the-source-object) the answer cites: an array, or a promise when the backend sends them mid-stream. Resolve that promise with `[]` if none arrive. |
+| `signal` | Aborted when the request is superseded, times out, or the controller is aborted or disposed. Forward it to `fetch`. |
+| `results` | The results already shown for the same query. When the user asks before that search finishes, this is empty. A backend that retrieves its own context can ignore it. |
+
+A provider for a JSON endpoint takes a few lines:
+
+```ts
+import type { SearchProvider } from '@loquix/core';
+
+const provider: SearchProvider = {
+  name: 'docs',
+  async search(query, { signal }) {
+    const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`, { signal });
+    if (!res.ok) throw new Error(`Search failed: HTTP ${res.status}`);
+    return res.json();
+  },
+};
+```
+
+## The search controller
+
+```ts
+import { SearchController } from '@loquix/core/controllers/search.controller';
+
+const search = new SearchController(provider, { debounce: 200 });
+```
+
+### States
+
+`state` follows the results, `answerState` follows the answer. They change independently.
+
+| `state` | Meaning |
+| --- | --- |
+| `idle` | No query, or nothing searched yet. |
+| `searching` | A search is in flight. Results for an earlier query stay in `results` until new ones arrive. |
+| `complete` | `results` holds the results for the last search. |
+| `error` | The last search failed or timed out. `results` is empty and `error` says why. |
+
+| `answerState` | Meaning |
+| --- | --- |
+| `idle` | No answer. |
+| `generating` | `ask()` was called and the answer is streaming into `answer`. |
+| `complete` | The answer finished, or was stopped with `abort()` after some text arrived. |
+| `error` | The answer failed or timed out. `answer` keeps the text that streamed before the failure, and `answerError` says why. |
+
+### Methods
+
+| Method | Effect |
+| --- | --- |
+| `setQuery(query)` | Sets the query as the user types and searches once typing pauses for `debounce` ms. An empty query clears the results and the answer without a request. |
+| `search(query?)` | Searches now, for `query` or the current query, cancelling a pending debounce and the search in flight. Resolves when the search settles. |
+| `ask(query?)` | Answers `query`, or the current query, with AI. See [Asking](#asking). |
+| `abort()` | Cancels the pending debounce, the search and the answer. `state` returns to `complete` if earlier results are still shown, otherwise `idle`. |
+| `reset()` | Aborts everything and returns to the initial state. |
+| `subscribe(listener)` | Runs `listener` after every change. Returns an unsubscribe function. See [Listening for changes](#listening-for-changes). |
+| `dispose()` | Aborts everything and removes every listener. |
+
+`search()` and `ask()` never reject on a failed request: the failure moves `state` or `answerState` to `error` and calls `onError`.
+
+### Read-only properties
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `query` | `string` | The current query, trimmed. |
+| `results` | `SearchResult[]` | Results for the last completed search. |
+| `state` | `'idle' \| 'searching' \| 'complete' \| 'error'` | See [States](#states). |
+| `error` | `Error \| null` | Why the last search failed. |
+| `answer` | `string` | The answer text streamed so far. |
+| `answerSources` | `Source[]` | Sources the answer cites. |
+| `answerState` | `'idle' \| 'generating' \| 'complete' \| 'error'` | See [States](#states). |
+| `answerError` | `Error \| null` | Why the answer failed. |
+| `answerDuration` | `number \| null` | How long the last completed answer took, in ms. |
+
+### Options
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `debounce` | `200` | Delay in ms between the last `setQuery()` and the search it starts. `0` searches on every change. |
+| `searchTimeout` | `10_000` | Fails a search that has not resolved within this many ms. |
+| `askTimeout` | `60_000` | Fails an answer whose provider has not returned the stream within this many ms. |
+| `streamIdleTimeout` | `60_000` | Fails an answer when no chunk arrives within this many ms. |
+
+The three timeouts follow the [agent controller's rule](/docs/integration/agent-controller/#sanitizing): `0`, a negative number or `Infinity` disables the timeout, and `NaN` falls back to the default.
+
+Callbacks, all optional:
+
+| Callback | Fires when |
+| --- | --- |
+| `onResults(results, query)` | Results arrive. |
+| `onAnswerStart(query)` | The answer starts streaming. |
+| `onAnswerChunk(chunk, accumulated)` | An answer chunk arrives. |
+| `onAnswerComplete(answer, sources)` | The answer finishes. `sources` holds the sources known at that moment; any that arrive later update `answerSources` only. |
+| `onError(error, phase)` | A search (`phase: 'search'`) or an answer (`phase: 'ask'`) fails. Aborts are not errors. |
+
+## Asking
+
+`ask()` resolves once the answer starts streaming, not when it finishes. Read the rest from `answer` and `answerState`, or use `onAnswerComplete`.
+
+- **It does not wait for results.** If the search for the same query has not run yet, `ask()` starts it at once and the results arrive beside the answer. This happens when the user presses Ask while the debounce is pending. The provider receives the results already shown for that query, which is often none.
+- **Only one answer at a time.** A new `ask()` aborts the previous answer. Changing the query with `setQuery()` or `search()` aborts the answer and clears it, so an answer never sits beside results for a different query.
+- **Stopping keeps the text.** `abort()` stops the stream. The text that arrived stays in `answer` with `answerState` set to `complete`, or `idle` if nothing arrived. Sources that arrive after the stop are ignored.
+- **It throws synchronously** if the provider has no `ask()` or the query is empty. Check `provider.ask` before showing an Ask button.
+
+To regenerate, call `ask()` with no argument: it answers the current query again.
+
+The controller does not depend on how the provider behaves. A result or answer for a superseded query is dropped even if the provider ignores `signal`, and a stream that arrives after its answer was abandoned is cancelled.
+
+## Listening for changes
+
+`subscribe(listener)` registers a function that runs once after every change, with no arguments: read the getters inside it. It does not run when you subscribe, so render the initial state yourself. `subscribe` is bound to the controller, so you can pass it around as a plain function.
+
+`dispose()` aborts everything and removes every listener. The controller stays usable afterwards, which React's StrictMode relies on.
+
+### React
+
+Each getter returns the same value between changes, so getters work directly as `useSyncExternalStore` snapshots.
+
+```tsx
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import type { SearchProvider } from '@loquix/core';
+import { SearchController } from '@loquix/core/controllers/search.controller';
+
+export function useSearch(provider: SearchProvider) {
+  const [search] = useState(() => new SearchController(provider));
+  useEffect(() => () => search.dispose(), [search]);
+
+  const results = useSyncExternalStore(search.subscribe, () => search.results);
+  const state = useSyncExternalStore(search.subscribe, () => search.state);
+  const answer = useSyncExternalStore(search.subscribe, () => search.answer);
+  const answerState = useSyncExternalStore(search.subscribe, () => search.answerState);
+
+  return { search, results, state, answer, answerState };
+}
+```
+
+### Lit
+
+Inside a `LitElement`, pass the element as the first argument. The element re-renders on every change, and removing it from the DOM aborts the search and the answer.
+
+```ts
+class MySearch extends LitElement {
+  private search = new SearchController(this, provider);
+}
+```
+
+`dispose()` on a hosted controller also detaches it from the element. Treat that as final.
+
+## Wiring it to the search dialog
+
+```ts
+import type { LoquixSearchDialog } from '@loquix/core/classes/loquix-search-dialog';
+import { SearchController } from '@loquix/core/controllers/search.controller';
+import '@loquix/core/define/define-search-dialog';
+
+const dialog = document.querySelector('loquix-search-dialog') as LoquixSearchDialog;
+const search = new SearchController(provider);
+
+function render() {
+  dialog.results = search.results;
+  dialog.state = search.state === 'searching' ? 'searching' : 'idle';
+  dialog.emptyText =
+    search.error?.message ??
+    (search.state === 'complete' && search.results.length === 0 ? 'No results found.' : undefined);
+
+  dialog.answerContent = search.answer;
+  dialog.answerState = search.answerState === 'idle' ? 'complete' : search.answerState;
+  dialog.answerError = search.answerError?.message;
+  dialog.answerSources = search.answerSources;
+  dialog.generatedIn =
+    search.answerDuration === null ? undefined : `${(search.answerDuration / 1000).toFixed(1)}s`;
+}
+search.subscribe(render);
+render();
+
+dialog.addEventListener('loquix-change', (e) => search.setQuery(e.detail.value));
+dialog.addEventListener('loquix-search-submit', (e) => search.search(e.detail.query));
+dialog.addEventListener('loquix-search-ask', (e) => search.ask(e.detail.query));
+dialog.addEventListener('loquix-regenerate', () => search.ask());
+```
+
+The same code works for `<loquix-search-panel>`, which has the same properties and events. Two mappings are needed because the controller has states the dialog does not:
+
+- The dialog's `state` is `idle` or `searching`. Show a failed search through `emptyText` instead.
+- The dialog's `answerState` has no `idle`. Map it to `complete`: with empty `answerContent`, the answer region stays hidden.
+
+Set `emptyText` for a search that finds nothing, too. Without it the dialog hides the results region when `results` is empty.
+
+The Storybook recipe [Search with Controller](https://loquix.dev/storybook/?path=/story/recipes-search-with-controller--docs-search) runs this wiring against a mock provider.
+
+## The HTTP search provider
+
+`createHttpSearchProvider` from [`@loquix/adapter-http`](/docs/integration/http-adapter/) builds a provider out of two endpoints: a JSON search endpoint and, optionally, a streaming Ask AI endpoint.
+
+```ts
+import { createHttpSearchProvider } from '@loquix/adapter-http';
+
+const provider = createHttpSearchProvider({
+  search: { url: '/api/search' },
+  ask: { url: '/api/ask' },
+});
+```
+
+Without `ask`, the provider has no `ask()`.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `search.url` | required | A URL, to which `q=<query>` is appended for `GET`, keeping any query string it already has. Or a function of the query, whose return value is used as is. |
+| `search.method` | `'GET'` | `'GET'` or `'POST'`. |
+| `search.body` | `{ query }` | Payload for `POST`, sent as JSON. A string is sent as is. |
+| `search.parse` | none | Maps the parsed JSON response to results. |
+| `ask.url` | required | A URL, or a function of the query. |
+| `ask.transport` | `'sse'` | `'sse'` or `'ndjson'`. Any other value throws at construction. |
+| `ask.body` | `{ query }` | `(query, results) => payload`, POSTed as JSON. `results` is best-effort, often empty. |
+| `ask.parse` | none | Maps one decoded payload to answer text, to `{ sources }`, or to `null` to skip it. |
+| `name`, `headers`, `credentials`, `fetch` | | Shared by both endpoints. Same as the [agent provider options](/docs/integration/http-adapter/#options). |
+
+### The search response
+
+The search endpoint returns JSON: either an array of [search result objects](/docs/components/search-result/#the-search-result-object), or an object with a `results` array. For any other shape, pass `search.parse`.
+
+```json
+{ "results": [{ "title": "Theming", "url": "/docs/guides/theming/", "snippet": "Override tokens…" }] }
+```
+
+### The answer stream
+
+The Ask AI endpoint receives `POST { "query": "…" }` and streams the answer in the same format as the [agent adapter's transports](/docs/integration/http-adapter/#transports). The cited sources travel in the same stream:
+
+- over SSE, as a frame with `event: sources` whose `data:` is a JSON array of sources;
+- over NDJSON, as a line whose object has a `sources` array.
+
+```text
+data: Use the
+
+data:  theming tokens.
+
+event: sources
+data: [{"title":"Theming","url":"https://loquix.dev/docs/guides/theming/"}]
+
+data: [DONE]
+```
+
+Send sources on their own frame or line, before `[DONE]`. The text of an NDJSON line that carries `sources` is ignored, and nothing after `[DONE]` is read. Only the first sources frame counts, and one that is not a valid JSON array is ignored. If none arrives, sources resolve to `[]` when the stream ends.
+
+### Errors
+
+Failures reject with an [`HttpAgentError`](/docs/integration/http-adapter/#errors), the same class the agent adapter uses. The search endpoint adds one code: `'invalid_body'`, for a response that is not JSON or is not one of the two result shapes. Its `body` holds the parsed JSON when there was any.
+
+## Where this fits
+
+The search controller is the only consumer of the search provider, as the [agent controller](/docs/integration/agent-controller/) is for the agent provider. The components stay unaware of both: they render properties and dispatch events.
