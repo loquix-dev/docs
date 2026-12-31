@@ -81,7 +81,7 @@ const search = new SearchController(provider, { debounce: 200 });
 
 | Method | Effect |
 | --- | --- |
-| `setQuery(query)` | Sets the query as the user types and searches once typing pauses for `debounce` ms. An empty query clears the results and the answer without a request. |
+| `setQuery(query)` | Sets the query as the user types and searches once typing pauses for `debounce` ms. A different query aborts the search still in flight for the previous one, so its results never show under the new query. An empty query clears the results and the answer without a request. |
 | `search(query?)` | Searches now, for `query` or the current query, cancelling a pending debounce and the search in flight. Resolves when the search settles. |
 | `ask(query?)` | Answers `query`, or the current query, with AI. See [Asking](#asking). |
 | `abort()` | Cancels the pending debounce, the search and the answer. `state` returns to `complete` if earlier results are still shown, otherwise `idle`. |
@@ -147,25 +147,31 @@ The controller does not depend on how the provider behaves. A result or answer f
 
 ### React
 
-Each getter returns the same value between changes, so getters work directly as `useSyncExternalStore` snapshots.
+`useSearch` from `@loquix/react` 0.9.0 or later runs the controller for as long as the component is mounted:
 
 ```tsx
-import { useEffect, useState, useSyncExternalStore } from 'react';
-import type { SearchProvider } from '@loquix/core';
-import { SearchController } from '@loquix/core/controllers/search.controller';
+import { useSearch } from '@loquix/react/hooks';
+import { createHttpSearchProvider } from '@loquix/adapter-http';
 
-export function useSearch(provider: SearchProvider) {
-  const [search] = useState(() => new SearchController(provider));
-  useEffect(() => () => search.dispose(), [search]);
+// Create the provider outside the component, or memoize it.
+const provider = createHttpSearchProvider({
+  search: { url: '/api/search' },
+  ask: { url: '/api/ask' },
+});
 
-  const results = useSyncExternalStore(search.subscribe, () => search.results);
-  const state = useSyncExternalStore(search.subscribe, () => search.state);
-  const answer = useSyncExternalStore(search.subscribe, () => search.answer);
-  const answerState = useSyncExternalStore(search.subscribe, () => search.answerState);
-
-  return { search, results, state, answer, answerState };
+export function DocsSearch() {
+  const { results, state, answer, answerState, setQuery, search, ask } = useSearch(provider);
+  // Render results and the answer, call setQuery(text) as the user types.
 }
 ```
+
+It returns every read-only property above (`query`, `results`, `state`, `error`, `answer`, `answerSources`, `answerState`, `answerError`, `answerDuration`), the methods `setQuery`, `search`, `ask`, `abort` and `reset`, and the `controller` itself.
+
+- Callbacks in the options, such as `onResults`, are always the ones from the latest render. Other options are read when the controller is created.
+- A new provider creates a new controller and starts from an empty state, so keep the provider stable.
+- Unmounting aborts the search and the answer. StrictMode is supported.
+
+Without `@loquix/react`, pass `search.subscribe` and a getter to `useSyncExternalStore`. Each getter returns the same value between changes, so it works as a snapshot.
 
 ### Lit
 
