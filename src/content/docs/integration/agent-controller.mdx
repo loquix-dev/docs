@@ -160,24 +160,32 @@ await agent.send('Hello');
 
 ### React
 
-`messages` is a new array after every change and the same array between changes, so it works directly as a `useSyncExternalStore` snapshot. So do `state` and `currentResponseText`, which are strings.
+`useAgent` from `@loquix/react` 0.9.0 or later runs the controller for as long as the component is mounted:
 
 ```tsx
-import { useEffect, useState, useSyncExternalStore } from 'react';
-import type { AgentProvider } from '@loquix/core';
-import { AgentController } from '@loquix/core/controllers/agent.controller';
+import { useAgent } from '@loquix/react/hooks';
 
-export function useAgent(provider: AgentProvider) {
-  const [agent] = useState(() => new AgentController(provider));
-  useEffect(() => () => agent.dispose(), [agent]);
+// Create the provider outside the component, or memoize it.
+const provider = new MyBackendProvider();
 
-  const state = useSyncExternalStore(agent.subscribe, () => agent.state);
-  const messages = useSyncExternalStore(agent.subscribe, () => agent.messages);
-  const responseText = useSyncExternalStore(agent.subscribe, () => agent.currentResponseText);
-
-  return { agent, state, messages, responseText };
+export function Chat() {
+  const { state, messages, currentResponseText, isStreaming, send, abort } = useAgent(provider, {
+    model: 'claude-sonnet-4-20250514',
+  });
+  // Render messages and currentResponseText, call send(text) and abort().
 }
 ```
+
+It returns `state`, `messages`, `currentResponseText` and `isStreaming`, the methods `send`, `pause`, `resume`, `abort`, `reset` and `setMessages`, and the `controller` itself.
+
+- Callbacks in the options, such as `onResponseComplete`, are always the ones from the latest render.
+- The latest render's `model`, `params`, `systemPrompt`, limits and timeouts apply to the next `send()`.
+- A new provider is swapped in with `setProvider()`: the conversation stays, and a send in progress is aborted.
+- Unmounting aborts a send in progress. StrictMode is supported.
+
+Import from `@loquix/react/hooks` to load the hooks without registering any custom element. They are also exported from `@loquix/react`.
+
+Without `@loquix/react`, pass `agent.subscribe` and a getter to `useSyncExternalStore`. `messages` is a new array after every change and the same array between changes, so it works as a snapshot, and so do `state` and `currentResponseText`.
 
 ### Lit
 
