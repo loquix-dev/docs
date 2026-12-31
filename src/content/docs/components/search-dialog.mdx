@@ -56,7 +56,7 @@ dialog.addEventListener('loquix-search-ask', async (event) => {
   dialog.answerSources = response.citations;
   dialog.results = response.hits;
   dialog.sources = response.backends;
-  dialog.state = 'idle';
+  dialog.state = 'complete';
   dialog.answerState = 'complete';
 });
 ```
@@ -88,7 +88,8 @@ Set as properties, exactly as on the panel.
 | `value` | `value` | `string` | `''` | Current query, shared by both inputs. |
 | `mode` | `mode` | `'plain' \| 'smart' \| 'auto'` | `'auto'` | Routing mode for both inputs. |
 | `size` | `size` | `'md' \| 'lg'` | `'md'` | Size of the page-level trigger. |
-| `state` | `state` | `'idle' \| 'searching'` | `'idle'` | Lifecycle state for the dialog input and source strip. |
+| `state` | `state` | `'idle' \| 'searching' \| 'complete' \| 'error'` | `'idle'` | Search lifecycle, the same values as `SearchController`'s `state`. The input and source strip see only `searching` or `idle`. Once a search is `complete` or `error`, the results region shows even with no results. |
+| `error` | `error` | `string` | — | Why the search failed, announced in the results region (`role="alert"`) while `state` is `error` and there are no results. Empty or unset shows "Search failed." |
 | `placeholder` | `placeholder` | `string` | localized | Placeholder for both inputs. |
 | `kbd` | `kbd` | `string` | — | Keyboard hint in the trigger and footer. |
 | `heading` | `heading` | `string` | localized | Dialog heading. |
@@ -99,7 +100,7 @@ Set as properties, exactly as on the panel.
 | `hideFooter` | `hide-footer` | `boolean` | `false` | Hides the built-in footer. |
 | `answerContent` | `answer-content` | `string` | `''` | Answer text. Ignored when the `answer` slot is used. |
 | `answerHeading` | `answer-heading` | `string` | localized | Answer heading override. |
-| `answerState` | `answer-state` | `'complete' \| 'generating' \| 'error'` | `'complete'` | Answer lifecycle state. |
+| `answerState` | `answer-state` | `'idle' \| 'complete' \| 'generating' \| 'error'` | `'complete'` | Answer lifecycle state. `idle` hides the built-in answer. |
 | `answerError` | `answer-error` | `string` | — | Error message for the `error` answer state. |
 | `showCopy` | `show-copy` | `boolean` | `true` | Whether the built-in answer shows its Copy action. |
 | `showRegenerate` | `show-regenerate` | `boolean` | `true` | Whether the built-in answer shows its Regenerate action. |
@@ -108,7 +109,7 @@ Set as properties, exactly as on the panel.
 | `activeSource` | `active-source` | `string` | `'all'` | Selected source filter. |
 | `runningTotal` | `running-total` | `number` | — | Result count shown in progress mode. |
 | `resultsLayout` | `results-layout` | `'blended' \| 'sectioned'` | `'blended'` | Layout for the built-in results. |
-| `emptyText` | `empty-text` | `string` | — | Message for the built-in results list when there is nothing to show. Setting it keeps the results region visible with an empty `results`, so the message is reachable. |
+| `emptyText` | `empty-text` | `string` | — | Message for the built-in results list when there is nothing to show, in place of "No results found.". Setting it also keeps the results region visible with an empty `results` before a search settles. |
 
 ## Events
 
@@ -146,4 +147,5 @@ The embedded input's `loquix-change`, `loquix-search-submit`, and `loquix-search
 | `body` | Scrollable answer and results area. |
 | `answer` | Built-in or slotted answer region. |
 | `results` | Built-in results region, including its empty state. |
+| `error` | Why the search failed, shown in the results region while `state` is `error`. |
 | `footer` | Dialog footer area. |

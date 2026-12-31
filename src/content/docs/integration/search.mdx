@@ -6,7 +6,7 @@ description: Connect the search components to a search backend, with an optional
 import { Aside } from '@astrojs/starlight/components';
 
 <Aside type="note">
-`SearchProvider`, `SearchController` and `createHttpSearchProvider` require `@loquix/core` 0.8.0 or later and `@loquix/adapter-http` 0.2.0 or later. [Searching several sources](#searching-several-sources) requires `@loquix/core` 0.10.0 or later.
+`SearchProvider`, `SearchController` and `createHttpSearchProvider` require `@loquix/core` 0.8.0 or later and `@loquix/adapter-http` 0.2.0 or later. [Searching several sources](#searching-several-sources) requires `@loquix/core` 0.10.0 or later. The [dialog wiring](#wiring-it-to-the-search-dialog) below, which passes the controller's states as they are, requires 0.11.0 or later.
 </Aside>
 
 The search components, such as [`<loquix-search-dialog>`](/docs/components/search-dialog/) and [`<loquix-search-panel>`](/docs/components/search-panel/), render results and an AI answer. Fetching them takes two other pieces, the same split as for chat:
@@ -202,13 +202,11 @@ const search = new SearchController(provider);
 
 function render() {
   dialog.results = search.results;
-  dialog.state = search.state === 'searching' ? 'searching' : 'idle';
-  dialog.emptyText =
-    search.error?.message ??
-    (search.state === 'complete' && search.results.length === 0 ? 'No results found.' : undefined);
+  dialog.state = search.state;
+  dialog.error = search.error?.message;
 
   dialog.answerContent = search.answer;
-  dialog.answerState = search.answerState === 'idle' ? 'complete' : search.answerState;
+  dialog.answerState = search.answerState;
   dialog.answerError = search.answerError?.message;
   dialog.answerSources = search.answerSources;
   dialog.generatedIn =
@@ -223,12 +221,7 @@ dialog.addEventListener('loquix-search-ask', (e) => search.ask(e.detail.query));
 dialog.addEventListener('loquix-regenerate', () => search.ask());
 ```
 
-The same code works for `<loquix-search-panel>`, which has the same properties and events. Two mappings are needed because the controller has states the dialog does not:
-
-- The dialog's `state` is `idle` or `searching`. Show a failed search through `emptyText` instead.
-- The dialog's `answerState` has no `idle`. Map it to `complete`: with empty `answerContent`, the answer region stays hidden.
-
-Set `emptyText` for a search that finds nothing, too. Without it the dialog hides the results region when `results` is empty.
+The same code works for `<loquix-search-panel>`, which has the same properties and events. Once a search settles, the dialog shows the results region even when `results` is empty: "No results found." for a search that found nothing (set `emptyText` to change it), and `error` for a failed one. `answerState` `idle` hides the answer region.
 
 The Storybook recipe [Search with Controller](https://loquix.dev/storybook/?path=/story/recipes-search-with-controller--docs-search) runs this wiring against a mock provider.
 
