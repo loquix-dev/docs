@@ -6,7 +6,7 @@ description: Connect the search components to a search backend, with an optional
 import { Aside } from '@astrojs/starlight/components';
 
 <Aside type="note">
-`SearchProvider`, `SearchController` and `createHttpSearchProvider` require `@loquix/core` 0.8.0 or later and `@loquix/adapter-http` 0.2.0 or later.
+`SearchProvider`, `SearchController` and `createHttpSearchProvider` require `@loquix/core` 0.8.0 or later and `@loquix/adapter-http` 0.2.0 or later. [Searching several sources](#searching-several-sources) requires `@loquix/core` 0.10.0 or later.
 </Aside>
 
 The search components, such as [`<loquix-search-dialog>`](/docs/components/search-dialog/) and [`<loquix-search-panel>`](/docs/components/search-panel/), render results and an AI answer. Fetching them takes two other pieces, the same split as for chat:
@@ -21,7 +21,10 @@ Your code passes the controller's state to the components and turns their events
 ```ts
 interface SearchProvider {
   readonly name: string;
-  search(query: string, options: { signal: AbortSignal }): Promise<SearchResult[]>;
+  search(
+    query: string,
+    options: { signal: AbortSignal; onProgress?(update: SearchProgress): void },
+  ): Promise<SearchResult[]>;
   ask?(
     query: string,
     options: { signal: AbortSignal; results: SearchResult[] },
@@ -34,6 +37,7 @@ interface SearchProvider {
 | `search()` | Returns the results for a query, as [search result objects](/docs/components/search-result/#the-search-result-object). Throw on failure. |
 | `ask()` | Optional. Answers the query with AI. Resolve once the answer starts streaming, with the text as a stream of plain-text chunks. `sources` lists the [sources](/docs/components/citation-popover/#the-source-object) the answer cites: an array, or a promise when the backend sends them mid-stream. Resolve that promise with `[]` if none arrive. |
 | `signal` | Aborted when the request is superseded, times out, or the controller is aborted or disposed. Forward it to `fetch`. |
+| `onProgress` | Optional, for a provider that searches several sources. Call it with `{ sources, results }` to show each source's status and the results found so far. See [Searching several sources](#searching-several-sources). |
 | `results` | The results already shown for the same query. When the user asks before that search finishes, this is empty. A backend that retrieves its own context can ignore it. |
 
 A provider for a JSON endpoint takes a few lines:
@@ -96,7 +100,8 @@ const search = new SearchController(provider, { debounce: 200 });
 | Property | Type | Description |
 | --- | --- | --- |
 | `query` | `string` | The current query, trimmed. |
-| `results` | `SearchResult[]` | Results for the last completed search. |
+| `results` | `SearchResult[]` | Results for the last completed search. While a provider reports progress, the results found so far. |
+| `sources` | `SearchSource[]` | The sources the provider reported for the current search, with their status. Empty for a provider that does not report. |
 | `state` | `'idle' \| 'searching' \| 'complete' \| 'error'` | See [States](#states). |
 | `error` | `Error \| null` | Why the last search failed. |
 | `answer` | `string` | The answer text streamed so far. |
@@ -165,7 +170,7 @@ export function DocsSearch() {
 }
 ```
 
-It returns every read-only property above (`query`, `results`, `state`, `error`, `answer`, `answerSources`, `answerState`, `answerError`, `answerDuration`), the methods `setQuery`, `search`, `ask`, `abort` and `reset`, and the `controller` itself.
+It returns every read-only property above (`query`, `results`, `sources`, `state`, `error`, `answer`, `answerSources`, `answerState`, `answerError`, `answerDuration`), the methods `setQuery`, `search`, `ask`, `abort` and `reset`, and the `controller` itself.
 
 - Callbacks in the options, such as `onResults`, are always the ones from the latest render. Other options are read when the controller is created.
 - A new provider creates a new controller and starts from an empty state, so keep the provider stable.
@@ -226,6 +231,68 @@ The same code works for `<loquix-search-panel>`, which has the same properties a
 Set `emptyText` for a search that finds nothing, too. Without it the dialog hides the results region when `results` is empty.
 
 The Storybook recipe [Search with Controller](https://loquix.dev/storybook/?path=/story/recipes-search-with-controller--docs-search) runs this wiring against a mock provider.
+
+## Searching several sources
+
+`combineSearchProviders` runs several providers in parallel as one. The dialog shows each source as running, then done with a count and a duration, or as an error, while the results arrive.
+
+```ts
+import { combineSearchProviders } from '@loquix/core';
+
+const provider = combineSearchProviders(
+  [
+    { source: { id: 'docs', name: 'Docs' }, provider: docsSearch },
+    { source: { id: 'blog', name: 'Blog' }, provider: blogSearch },
+    { source: { id: 'issues', name: 'Issues' }, provider: issuesSearch },
+  ],
+  { sourceTimeout: 3000, askProvider: docsSearch },
+);
+const search = new SearchController(provider);
+```
+
+- **A failing source does not fail the search.** It shows as an error and the others go on. The search fails only when every source fails, with the first error.
+- **Results are tagged with their source.** A result without `source` gets the entry's. The tag is what the dialog's sectioned layout and the filter below use.
+- **Results clear when a new search starts,** instead of staying until the first source answers.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `sourceTimeout` | none | Aborts a source that has not answered within this many ms and shows it as an error. Keep it below the controller's `searchTimeout`, which fails the whole search. |
+| `merge` | entry order | `(groups) => results`: orders the results of every source into one list. `groups` holds each source with its results. Called on every update and for the final list. |
+| `askProvider` | none | The provider whose `ask()` answers for the combined search. Without it, the combined provider has no `ask()`. |
+| `name` | `'Combined'` | The combined provider's `name`. |
+
+A provider that already searches several sources, such as one backend that fans out on the server, can report the same progress itself through [`onProgress`](#the-search-provider). Each call replaces the previous `sources` and `results`; the array `search()` resolves with is the final list.
+
+### Showing the sources
+
+Pass `search.sources` to the dialog's [`sources`](/docs/components/search-dialog/#properties) property. The dialog's filter chips set `activeSource` themselves, but filtering the results is up to you:
+
+```ts
+let activeSource = 'all';
+
+function render() {
+  // A new search starts with every source shown.
+  if (search.state === 'searching') activeSource = 'all';
+  const results =
+    activeSource === 'all'
+      ? search.results
+      : search.results.filter((result) => result.source?.id === activeSource);
+
+  dialog.sources = search.sources;
+  dialog.activeSource = activeSource;
+  dialog.results = results;
+  // The rest as in the wiring above, with `results` in place of search.results.
+}
+
+dialog.addEventListener('loquix-search-source-select', (e) => {
+  activeSource = e.detail.sourceId;
+  render();
+});
+```
+
+Set `results-layout="sectioned"` on the dialog to group the results under their sources. The Storybook recipe [Search across Sources](https://loquix.dev/storybook/?path=/story/recipes-search-across-sources--docs-blog-and-issues) runs three mock sources, one of which fails on demand.
+
+In React, `useSearch` from `@loquix/react` 0.10.0 or later returns `sources` as well.
 
 ## The HTTP search provider
 
